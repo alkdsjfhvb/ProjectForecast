@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import sessionmaker, Session
 from pydantic import BaseModel
 from passlib.context import CryptContext
-from database import engine
+from database import engine, User, Transactions
 from forecast import forecast
 import yfinance as yf
 

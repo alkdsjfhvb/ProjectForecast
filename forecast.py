@@ -56,13 +56,15 @@ def forecast(ticker : str):
         median_at_each_day[day + 1] = np.median(
             current_prices)  # gets the median of prices for this specific day to use for the next days
 
-    # ========= plotting =========
+    days = [f"Day {i}" for i in range(num_days + 1)]
 
-    plt.plot(median_at_each_day, color="black", linewidth=2, label="Daily median")
-    plt.xlabel("Trading Days")
-    plt.ylabel("Price ($)")
-    plt.legend()
-    plt.show()
+    return {
+        "ticker": ticker.upper(),
+        "last_price": round(last_price, 2),
+        "daily_stdev": round(daily_stdev, 6),
+        "dates": days,
+        "expected": [round(float(val), 2) for val in median_at_each_day],
+    }
 
     # so to summarize: standard deviation creates a "radius" of points filled with the percentage return.
     # Then, we set the starting price to be the last of the appl stock.
