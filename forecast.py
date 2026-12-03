@@ -36,7 +36,7 @@ def forecast(ticker : str):
 
     current_prices = np.full(num_simulations, last_price)  # row with 500 of the same last prices of the appl stock
 
-    # creates a table for the end points assigned to each day: rows = Day 0..num_days, cols = simulations ( filled with zeros)
+    # creates a table for the end points assigned to each day: rows = Day 0..num_days, number of cols = simulations ( filled with zeros)
     price_paths = np.zeros((num_days + 1, num_simulations))
     price_paths[0] = current_prices  # the first day is always the last price of the appl stock
 
@@ -55,21 +55,19 @@ def forecast(ticker : str):
         price_paths[day + 1] = current_prices  # puts the current price assigned for the enxt days
         median_at_each_day[day + 1] = np.median(
             current_prices)  # gets the median of prices for this specific day to use for the next days
+        # gets the median of all the cols in the row
 
-    days = [f"Day {i}" for i in range(num_days + 1)]
+    # ========= plotting =========
 
-    return {
-        "ticker": ticker.upper(),
-        "last_price": round(last_price, 2),
-        "daily_stdev": round(daily_stdev, 6),
-        "dates": days,
-        "expected": [round(float(val), 2) for val in median_at_each_day],
-    }
+    plt.plot(median_at_each_day, color="black", linewidth=2, label="Daily median")
+    plt.xlabel("Trading Days")
+    plt.ylabel("Price ($)")
+    plt.legend()
+    plt.show()
 
     # so to summarize: standard deviation creates a "radius" of points filled with the percentage return.
     # Then, we set the starting price to be the last of the appl stock.
     # After that we create a new shock for each day, filling a 2d array with: rows =  number of days + 1 for the first reserved
     # cols = reserved zeroes to fill in later
     # For each day we update the median end price and set it to be the new current price for the next day
-
 
