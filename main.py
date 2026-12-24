@@ -3,10 +3,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import sessionmaker, Session
 from pydantic import BaseModel
 from passlib.context import CryptContext
-from database import engine, User, Transactions
+from database import engine, User, Transactions, Holding, Base
 from forecast import forecast
 import yfinance as yf
 from models import UserCreate, UserLogin, TradeRequest
+
+
+
+from fastapi.responses import FileResponse
+import shutil
+
+import uvicorn
 
 app = FastAPI()
 
@@ -19,6 +26,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -29,6 +37,78 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+
+
+
+
+import html
+from fastapi.responses import HTMLResponse
+
+def _render_table(title: str, rows: list[dict]) -> str:
+    if not rows:
+        return f"<h3>{html.escape(title)} (0 rows)</h3><p>Empty</p>"
+    headers = list(rows[0].keys())
+    th = "".join(f"<th>{html.escape(str(h))}</th>" for h in headers)
+    trs = []
+    for r in rows:
+        tds = "".join(f"<td>{html.escape(str(r.get(h, '')))}</td>" for h in headers)
+        trs.append(f"<tr>{tds}</tr>")
+    return (
+        f"<h3>{html.escape(title)} ({len(rows)} rows)</h3>"
+        f"<table border='1' cellpadding='6' cellspacing='0'><thead><tr>{th}</tr></thead>"
+        f"<tbody>{''.join(trs)}</tbody></table>"
+    )
+
+
+@app.get("/export-csv/preview", response_class=HTMLResponse)
+def export_csv_preview(db: Session = Depends(get_db)):
+
+
+    users = [
+        {
+            "id": u.id,
+            "username": u.username,
+            "email": u.email,
+            "cash_balance": u.cash_balance,
+        }
+        for u in db.query(User).all()
+    ]
+    holdings = [
+        {
+            "id": h.id,
+            "user_id": h.user_id,
+            "share_code": h.share_code,
+            "amount": h.amount,
+        }
+        for h in db.query(Holding).all()
+    ]
+    txs = [
+        {
+            "id": t.id,
+            "user_id": t.user_id,
+            "share_code": t.share_code,
+            "amount": t.amount,
+            "purchase_price": t.purchase_price,
+            "timestamp": t.timestamp,
+        }
+        for t in db.query(Transactions).order_by(Transactions.id.desc()).limit(50).all()
+    ]
+
+    body = (
+        "<h2>Database Snapshot</h2>"
+        + _render_table("users", users)
+        + _render_table("holdings", holdings)
+        + _render_table("transactions (latest 50)", txs)
+    )
+    return f"<html><body style='font-family:sans-serif'>{body}</body></html>"
+
+
+
+
+
+
 
 
 
@@ -71,7 +151,8 @@ def register_user(user: UserCreate, db: Session = Depends(get_db)):
 def get_stock_forecast(ticker: str):
     try:
         result = forecast(ticker)
-        return result
+        return result.tolist()
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -82,14 +163,14 @@ def get_stock_forecast(ticker: str):
 @app.post("/login")
 def login_user(user: UserLogin, db: Session = Depends(get_db)):
     #search
-    db_user = db.query(User).filter(User.username == user.username).first()
+    db_user = db.query(User).filter(User.email == user.email).first()
     if not db_user:
-        raise HTTPException(status_code=400, detail="Incorrect username or password")
+        raise HTTPException(status_code=400, detail="Incorrect email or password")
 
   # check pass
     is_password_valid = pwd_context.verify(user.password, db_user.password_hash)
     if not is_password_valid:
-        raise HTTPException(status_code=400, detail="Incorrect username or password")
+        raise HTTPException(status_code=400, detail="Incorrect email or password")
 
     # return the info
     return {
@@ -109,6 +190,16 @@ def get_user_portfolio(username: str, db: Session = Depends(get_db)):
     db_user = db.query(User).filter(User.username == username).first()
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")
+
+    user_holdings = (
+        db.query(Holding)
+        .filter(Holding.user_id == db_user.id, Holding.amount > 0)
+        .all()
+    )
+    holdings_list = [
+        {"share_code": h.share_code, "amount": h.amount}
+        for h in user_holdings
+    ]
 
     #find all the transactions of this user
     user_transactions = db.query(Transactions).filter(Transactions.user_id == db_user.id).all()
@@ -131,11 +222,13 @@ def get_user_portfolio(username: str, db: Session = Depends(get_db)):
         "name": db_user.Name,
         "email": db_user.email,
         "cash_balance": db_user.cash_balance,
+        "holdings": holdings_list,
         "transactions": transactions_list
     }
 
 
 #------- see price; buy and sell
+
 
 @app.post("/trade")
 def execute_trade(trade: TradeRequest, db: Session = Depends(get_db)):
@@ -159,6 +252,13 @@ def execute_trade(trade: TradeRequest, db: Session = Depends(get_db)):
     total_cost = trade.amount * current_price
     action = trade.action.upper()
 
+    holding = (
+        db.query(Holding)
+        .filter(Holding.user_id == db_user.id, Holding.share_code == symbol)
+        .first()
+    )
+
+
 
     if action == "BUY":
         # Check if the user has enough money
@@ -170,11 +270,21 @@ def execute_trade(trade: TradeRequest, db: Session = Depends(get_db)):
         #yes
         db_user.cash_balance -= total_cost
         stored_amount = trade.amount  # Positive amount indicates shares owned
+        if holding is None:
+            holding = Holding(user_id=db_user.id, share_code=symbol, amount=trade.amount)
+            db.add(holding)
+        else:
+            holding.amount += trade.amount
+
+
 
     elif action == "SELL":
         # Add cash back
+        if holding is None or holding.amount < trade.amount:
+            raise HTTPException(status_code=400, detail="Insufficient shares to sell")
         db_user.cash_balance += total_cost
         stored_amount = -trade.amount  # Negative amount indicates shares sold/removed
+        holding.amount -= trade.amount
 
     else:
         raise HTTPException(status_code=400, detail="Invalid action. Must be 'BUY' or 'SELL'.")
@@ -195,5 +305,9 @@ def execute_trade(trade: TradeRequest, db: Session = Depends(get_db)):
         "message": f"Successfully executed {action} order for {trade.amount} shares of {symbol}",
         "execution_price": current_price,
         "total_amount": total_cost,
-        "new_cash_balance": db_user.cash_balance
+        "new_cash_balance": db_user.cash_balance,
+        "stock_amount": holding.amount
     }
+if __name__ == "__main__":
+
+    uvicorn.run(app, host="0.0.0.0", port=8001)

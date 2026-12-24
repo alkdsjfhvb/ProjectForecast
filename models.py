@@ -15,7 +15,7 @@ class UserCreate(BaseModel):
 #so the UserCreate is temporary and is just for storing the information temporary before adding it to the actual db
 
 class UserLogin(BaseModel):
-    username: str
+    email: str
     password: str
 
 # the same  applies to userlogin
