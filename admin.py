@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from database import Holding, Transactions, User
-from main import get_db
+from database import get_db
 
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
 
